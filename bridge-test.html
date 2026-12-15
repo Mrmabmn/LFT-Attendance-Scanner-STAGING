@@ -1,0 +1,14 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>LFT STAGING bridge test</title><style>body{font:17px system-ui,sans-serif;margin:0;background:#f3f1ec;color:#171717}header{padding:20px;background:#171717;color:#e4bc53;border-bottom:5px solid #bb8d0a}main{max-width:620px;margin:auto;padding:18px}section{background:white;padding:20px;border-radius:12px}button{font:inherit;font-weight:bold;width:100%;padding:16px;background:#bb8d0a;border:0;border-radius:8px}button:disabled{opacity:.5}#status{overflow-wrap:anywhere;white-space:pre-wrap}</style></head><body><header><strong>LEADERS FOR TOMORROW</strong><br>STEP 93A.7 — STAGING BRIDGE ONLY</header><main><section><h2>Secure communication test</h2><p>No camera, PIN, real badges, attendance records or spreadsheet access. This page tests only a synthetic round trip to a separate Apps Script project.</p><button id="test" disabled>Send synthetic test message</button><p id="status" role="status" aria-live="polite">Checking opener…</p></section></main><script>
+'use strict';
+const q=new URLSearchParams(location.hash.slice(1));
+const origin=q.get('origin')||'', nonce=q.get('nonce')||'';
+const button=document.getElementById('test'),status=document.getElementById('status');
+let peer=null,timer=null,pending=false;
+function validGoogleOrigin(s){try{const u=new URL(s);return u.origin===s&&u.protocol==='https:'&&(u.hostname==='script.google.com'||/^[a-z0-9-]+-script\.googleusercontent\.com$/.test(u.hostname)||u.hostname==='script.googleusercontent.com');}catch{return false;}}
+try{peer=window.opener;}catch{}
+if(!peer||!validGoogleOrigin(origin)||!/^\w{32}$/.test(nonce)){status.textContent='Not paired. Open this page from the dedicated Apps Script bridge test, not directly.';}
+else{button.disabled=false;status.textContent='Paired window detected. Press Send synthetic test message.';}
+window.addEventListener('message',e=>{const d=e.data;if(!pending||e.origin!==origin||e.source!==peer||!d||d.type!=='LFT_BRIDGE_ACK'||d.nonce!==nonce)return;pending=false;clearTimeout(timer);button.disabled=false;status.textContent=d.ok===true?'PASS — Synthetic message reached Apps Script server and returned. Attendance writes: 0.':'FAIL — Apps Script server test failed.';});
+button.addEventListener('click',()=>{if(!peer||pending||!validGoogleOrigin(origin))return;pending=true;button.disabled=true;status.textContent='Testing round trip…';timer=setTimeout(()=>{pending=false;button.disabled=false;status.textContent='No verified reply received. Bridge not yet validated; return to the Apps Script tab and check its status.';},20000);try{peer.postMessage({type:'LFT_BRIDGE_PING',nonce,payload:'SYNTHETIC-ONLY'},origin);}catch{clearTimeout(timer);pending=false;button.disabled=false;status.textContent='Unable to reach opener. No records written.';}});
+</script></body></html>
