@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' https://unpkg.com; style-src 'unsafe-inline'; img-src data: blob:; media-src blob:; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
+<title>LFT STAGING | Continuous QR camera test</title>
+<style>
+*{box-sizing:border-box}body{margin:0;font:16px/1.45 system-ui,sans-serif;background:#f3f2ee;color:#171717}header{background:#171717;color:#f3cb60;padding:18px;border-bottom:5px solid #bb8d0a}header strong{display:block;font-size:20px}header small{color:#fff;font-weight:600}main{max-width:650px;margin:auto;padding:14px}section{background:#fff;padding:16px;margin:0 0 12px;border-radius:12px}h2{font-size:18px;margin:0 0 10px}p{margin:8px 0}button{font:inherit;font-weight:700;border:0;border-radius:8px;padding:14px;background:#bb8d0a;color:#111;width:100%;margin:5px 0;cursor:pointer}button:disabled{opacity:.45;cursor:default}button.secondary{background:#eee}#reader{width:100%;min-height:100px;background:#222;border-radius:8px;overflow:hidden;color:white}#status{font-weight:650;overflow-wrap:anywhere}.stats{display:grid;grid-template-columns:1fr 1fr;gap:8px}.stat{background:#f3f2ee;border-radius:6px;padding:10px}.num{display:block;font-size:25px;font-weight:750}.small{font-size:13px;color:#555}li{margin:5px 0;overflow-wrap:anywhere}.warning{border-left:4px solid #bb8d0a;padding-left:10px}#reader video{max-width:100%}
+</style>
+</head>
+<body>
+<header><strong>LEADERS FOR TOMORROW</strong><small>V8.1 STAGING — STEP 93A.1 · CAMERA ONLY</small></header>
+<main>
+<section><h2>Isolated continuous scanner</h2><p class="warning">Synthetic badges only. No sign-in, PIN, spreadsheet access, attendance writes or navigation to scanned links. Camera decoding runs locally.</p><button id="start" disabled>Start rear camera</button><button id="stop" class="secondary" disabled>Stop camera</button><div id="reader"></div><p id="status" role="status" aria-live="polite">Loading QR decoder…</p><p id="camera" class="small"></p></section>
+<section><h2>Camera results</h2><div class="stats"><div class="stat">Unique synthetic badges<span id="count" class="num">0</span></div><div class="stat">Attendance writes<span class="num">0</span></div></div><p id="latest">No accepted badge yet.</p><ol id="log"></ol><button id="reset" class="secondary">Reset local test results</button><p class="small">Hold each badge in view for a moment, then present the next badge. A badge already recognized in this test is ignored until the local results are reset. No scanned URL is opened.</p></section>
+</main>
+<script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js" crossorigin="anonymous"></script>
+<script>
+'use strict';
+const prefix='https://example.invalid/lft-runtime-90f9/exec?id=';
+const allowed=new Set(['LFT-902','LFT-941']);
+const seen=new Set();
+const $=id=>document.getElementById(id);
+let scanner=null,phase='idle',startedAt=0,stopAfterStart=false;
+function status(s){$('status').textContent=s;}
+function controls(){ $('start').disabled=phase!=='idle'||typeof Html5Qrcode==='undefined'||!window.isSecureContext||!navigator.mediaDevices?.getUserMedia; $('stop').disabled=phase!=='running'&&phase!=='starting'; }
+function receive(raw){
+ if(phase!=='running')return;
+ const value=String(raw||'').trim();
+ const id=value.startsWith(prefix)?value.slice(prefix.length):'';
+ if(!allowed.has(id)||value!==prefix+id){status('Unrecognized test badge. Use only LFT-902 or LFT-941. No write.');return;}
+ if(seen.has(id)){status('Already recognized in this local test: '+id+'. Present the next badge.');return;}
+ seen.add(id);$('count').textContent=String(seen.size);$('latest').textContent='Recognized: '+id+' — no attendance write';
+ const li=document.createElement('li');li.textContent=id+' · '+new Date().toLocaleTimeString();$('log').appendChild(li);
+ status('SUCCESS: '+id+' decoded. Camera remains ready for the next badge.');
+}
+async function start(){
+ if(phase!=='idle')return;phase='starting';stopAfterStart=false;startedAt=performance.now();controls();status('Requesting rear-camera permission…');
+ try{
+  scanner=new Html5Qrcode('reader',{formatsToSupport:[Html5QrcodeSupportedFormats.QR_CODE],verbose:false});
+  await scanner.start({facingMode:{exact:'environment'}},{fps:10,qrbox:(w,h)=>{const size=Math.floor(Math.min(w,h)*0.75);return {width:size,height:size};}},receive,()=>{});
+  phase='running';controls();
+  let detail='Rear camera requested; ready in '+((performance.now()-startedAt)/1000).toFixed(2)+' s.';
+  try{const v=$('reader').querySelector('video');const settings=v?.srcObject?.getVideoTracks()[0]?.getSettings();if(settings?.facingMode)detail+=' Facing mode: '+settings.facingMode+'.';}catch(_){}
+  $('camera').textContent=detail;status('Camera ready. Present the first synthetic QR badge.');
+  if(stopAfterStart||document.hidden)await stop();
+ }catch(e){try{scanner?.clear();}catch(_){}scanner=null;phase='idle';controls();status('Camera start failed: '+String(e?.message||e)+'. Confirm HTTPS, camera permission and that other scanner tabs are closed.');}
+}
+async function stop(){
+ if(phase==='starting'){stopAfterStart=true;status('Stopping when camera initialization completes…');return;}
+ if(phase!=='running')return;
+ phase='stopping';controls();
+ try{await scanner.stop();scanner.clear();scanner=null;phase='idle';status('Camera stopped. Local results retained.');}catch(e){phase='running';status('Could not stop camera. Close this tab to release it.');}finally{controls();}
+}
+$('start').addEventListener('click',start);$('stop').addEventListener('click',stop);
+$('reset').addEventListener('click',()=>{seen.clear();$('count').textContent='0';$('latest').textContent='No accepted badge yet.';$('log').replaceChildren();status(phase==='running'?'Local results reset. Present a synthetic badge.':'Local results reset.');});
+document.addEventListener('visibilitychange',()=>{if(document.hidden)void stop();});window.addEventListener('pagehide',()=>{void stop();});
+if(!window.isSecureContext)status('HTTPS is required. Open the published GitHub Pages site in Chrome.');
+else if(!navigator.mediaDevices?.getUserMedia)status('Camera API unavailable. Open directly in Chrome, not inside an embedded preview.');
+else if(typeof Html5Qrcode==='undefined')status('QR decoder did not load. Check the internet connection and reload.');
+else status('Decoder ready. Tap Start rear camera.');controls();
+</script>
+</body></html>
