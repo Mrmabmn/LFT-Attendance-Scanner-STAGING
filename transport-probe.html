@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="no-referrer"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src https://script.google.com https://script.googleusercontent.com https://*.googleusercontent.com; base-uri 'none'; form-action 'none'; object-src 'none'"><title>LFT STAGING — Transport probe</title><style>body{margin:0;font:16px/1.5 system-ui,sans-serif;background:#f3f2ee;color:#171717}header{background:#171717;color:#f3cb60;padding:18px;border-bottom:5px solid #bb8d0a}main{max-width:650px;margin:auto;padding:16px}section{background:white;padding:18px;border-radius:12px}button{width:100%;padding:14px;border:0;border-radius:8px;background:#bb8d0a;font:inherit;font-weight:bold}button:disabled{opacity:.5}pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#f3f2ee;padding:12px}</style></head><body><header><strong>LEADERS FOR TOMORROW</strong><br>STAGING — STEP 93A.16.7 · READ-ONLY CROSS-ORIGIN TEST</header><main><section><h2>Direct transport diagnostic</h2><p>No camera, PIN, session token, badge or attendance write. No launcher or background tab required. This test uses the existing owner-restricted STAGING development endpoint.</p><button id="test">Run direct transport test</button><pre id="result" role="status" aria-live="polite">Awaiting test.</pre></section></main><script>
+'use strict';
+const endpoint='https://script.google.com/macros/s/AKfycbxis_7GqOOCzwLPTpUstrukTAyy0Yx5paTX90pxAWM/dev';
+const button=document.getElementById('test'), result=document.getElementById('result');
+button.onclick=async()=>{
+ button.disabled=true;const start=performance.now();let timer;const controller=new AbortController();
+ try{
+  if(location.protocol!=='https:'||!window.isSecureContext||location.hostname!=='mrmabmn.github.io')throw new Error('Open the published STAGING GitHub Pages site over HTTPS.');
+  const nonce=Array.from(crypto.getRandomValues(new Uint8Array(16)),b=>b.toString(16).padStart(2,'0')).join('');
+  const url=new URL(endpoint);url.search=new URLSearchParams({env:'STAGING',mode:'transport-probe',nonce}).toString();
+  result.textContent='Testing direct credentialed cross-origin GET…';timer=setTimeout(()=>controller.abort(),30000);
+  const r=await fetch(url,{method:'GET',mode:'cors',credentials:'include',redirect:'follow',cache:'no-store',signal:controller.signal});
+  if(!r.ok)throw new Error('HTTP '+r.status);
+  const d=await r.json();
+  if(d.outcome!=='PROBE_OK'||d.nonce!==nonce||d.environment!=='STAGING'||d.version!=='93A.16.5'||d.attendanceWrites!==0)throw new Error('Unexpected diagnostic response; validation failed.');
+  result.textContent='PASS — Verified direct cross-origin response\n'+JSON.stringify(d,null,2)+'\nElapsed: '+((performance.now()-start)/1000).toFixed(3)+' s';
+ }catch(e){result.textContent='FAIL — No verified direct response.\n'+e.name+': '+e.message+'\nPossible causes include CORS, Google sign-in/cookie restrictions, redirect policy or connectivity. This test does not distinguish them.\nNo attendance write requested.\nElapsed: '+((performance.now()-start)/1000).toFixed(3)+' s';}
+ finally{clearTimeout(timer);button.disabled=false;}
+};
+</script></body></html>
