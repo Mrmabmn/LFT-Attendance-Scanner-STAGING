@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="no-referrer"><title>LFT STAGING | Concurrent attendance diagnostic</title>
+<style>
+:root{font-family:system-ui,sans-serif;background:#f3f1ec;color:#171717}*{box-sizing:border-box}body{margin:0}header{background:#171717;color:#e4bc53;border-bottom:5px solid #bb8d0a;padding:16px 20px;font-weight:700}main{max-width:650px;margin:auto;padding:18px}section{background:white;border-radius:12px;padding:20px}h1{font-size:1.5rem;margin-top:0}p{line-height:1.55}.warning{background:#fff4d8;padding:12px;border-radius:8px}button{font:inherit;font-weight:700;border:0;border-radius:9px;padding:15px;width:100%;background:#bb8d0a;color:#171717;margin:7px 0}button:disabled{opacity:.5}button:focus-visible{outline:3px solid #2159ad;outline-offset:3px}#status{font-weight:700}#result{white-space:pre-wrap;overflow-wrap:anywhere;background:#f3f1ec;padding:14px;border-left:5px solid #888;border-radius:8px;font:14px/1.55 ui-monospace,monospace}#result.pass{border-color:#17753b}#result.fail{border-color:#ba3232}small{color:#555;line-height:1.5}
+</style></head><body><header>LEADERS FOR TOMORROW · V8.2 STAGING</header><main><section>
+<h1>Concurrent synthetic attendance diagnostic</h1>
+<p>Step 93A.16.69 · two concurrent API requests for synthetic badge LFT-941 with different request IDs. Exactly one new record is expected.</p>
+<div class="warning"><strong>STAGING account only:</strong> lftstaging@gmail.com. Use a separate browser session containing only this account. Do not authorize with your primary Google account.</div>
+<p><strong>Event:</strong> V82-SYNTHETIC-01<br><strong>Existing records:</strong> one (LFT-902)<br><strong>Expected new records:</strong> one (LFT-941)</p>
+<button id="authorize" disabled>1. Authorize STAGING account</button><button id="run" disabled>2. Submit two concurrent requests</button>
+<p id="status" role="status" aria-live="polite">Loading Google authorization…</p><pre id="result" aria-live="polite">No request sent.</pre>
+<small>Keep this page visible. Requests are dispatched together, without automatic retry. If interrupted or uncertain, stop and verify the worksheet before any further test. No token is stored or displayed. This test does not measure server lock-wait time.</small>
+</section></main>
+<script>
+'use strict';
+(()=>{
+ const ORIGIN='https://mrmabmn.github.io', PATH='/LFT-Attendance-Scanner-STAGING/v82-synthetic-concurrency-probe.html';
+ const CLIENT='1449530843-mkt8dlsk1cv6ardp73fivuhnspt41er4.apps.googleusercontent.com';
+ const API='https://script.googleapis.com/v1/scripts/AKfycbygKMGfCWbWn5WnCkdNc9lEA_yBcZWuv0nZZ6_Sl21yqJcFQY1BQQh65KXgRWgJQumeTQ:run';
+ const INFO='https://openidconnect.googleapis.com/v1/userinfo';
+ const ACCOUNT='lftstaging@gmail.com', EMAIL='https://www.googleapis.com/auth/userinfo.email', SHEETS='https://www.googleapis.com/auth/spreadsheets';
+ const BADGE='LFT-941', EVENT='V82-SYNTHETIC-01', VERSION='93A.16.57', ORIGINAL='d504c4c34bcd67b18d138c1cb6bdfa84';
+ const auth=document.getElementById('authorize'),run=document.getElementById('run'),status=document.getElementById('status'),result=document.getElementById('result');
+ let phase='loading',client=null,token=null,deadline=0,expiry=null,timer=null,controller=null,attempted=0;
+ let ids=[];
+ function show(title,detail,style=''){status.textContent=title;result.textContent=detail;result.className=style;}
+ function controls(){auth.disabled=phase!=='idle'||document.hidden;run.disabled=phase!=='ready'||document.hidden||Date.now()>=deadline;}
+ function finish(title,detail,style='fail'){phase='done';token=null;deadline=0;clearTimeout(expiry);clearTimeout(timer);if(controller)controller.abort();controls();show(title,detail,style);}
+ function stop(reason){if(attempted)finish('STOP — reconcile the sandbox log',reason+'\nRequests attempted: '+attempted+'\nAttendance write status: UNKNOWN\nRequest IDs: '+ids.join(', ')+'\nDo not retry or reload.');else finish('STOP — no attendance request sent',reason+'\nAttendance requests attempted: 0');}
+ function validUtc(v){return typeof v==='string'&&/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(v)&&Number.isFinite(Date.parse(v))&&new Date(v).toISOString()===v;}
+ function nonce(){return Array.from(crypto.getRandomValues(new Uint8Array(16)),b=>b.toString(16).padStart(2,'0')).join('');}
+ window.lftInit=()=>{
+  if(phase!=='loading')return;
+  if(location.origin!==ORIGIN||location.pathname!==PATH){stop('Use the exact STAGING GitHub Pages URL.');return;}
+  try{
+   client=google.accounts.oauth2.initTokenClient({client_id:CLIENT,scope:EMAIL+' '+SHEETS,include_granted_scopes:false,login_hint:ACCOUNT,prompt:'select_account consent',
+    callback:r=>{
+     if(phase!=='authorizing')return;
+     if(!r||r.error||typeof r.access_token!=='string'||!r.access_token||!google.accounts.oauth2.hasGrantedAllScopes(r,EMAIL,SHEETS)||!Number.isFinite(Number(r.expires_in))||Number(r.expires_in)<=120){stop('Authorization incomplete or expires too soon.');return;}
+     token=r.access_token;deadline=Date.now()+90000;phase='ready';
+     expiry=setTimeout(()=>{if(phase==='ready')stop('Start window expired.');},90000);
+     controls();show('Authorization received','Return to this page and tap button 2. Identity will be checked first.');
+    },error_callback:()=>{if(phase==='authorizing')stop('Google authorization interrupted.');}
+   });
+   phase='idle';controls();show('Ready for authorization','No request sent.');
+  }catch(_){stop('Google authorization initialization failed.');}
+ };
+ window.lftLoadFailed=()=>{if(phase==='loading')stop('Google authorization library failed to load.');};
+ auth.addEventListener('click',()=>{if(phase!=='idle'||document.hidden||!client)return;phase='authorizing';controls();show('Waiting for Google authorization','Select only the dedicated STAGING account.');try{client.requestAccessToken();}catch(_){stop('Authorization could not open.');}});
+ document.addEventListener('visibilitychange',()=>{if(document.hidden&&phase==='running')stop('Page hidden during test.');else controls();});
+ window.addEventListener('pagehide',()=>{if(['running','ready','authorizing'].includes(phase))stop('Page closed during test.');});
+ run.addEventListener('click',async()=>{
+  if(phase!=='ready'||document.hidden||!token||Date.now()>=deadline)return;
+  phase='running';controls();clearTimeout(expiry);controller=new AbortController();
+  const signal=controller.signal,secret=token;token=null;
+  timer=setTimeout(()=>{if(phase==='running')stop('Test timed out.');},45000);
+  try{
+   show('Verifying account identity','Attendance requests attempted: 0');
+   const ident=await fetch(INFO,{method:'GET',headers:{Authorization:'Bearer '+secret},cache:'no-store',credentials:'omit',redirect:'error',signal});
+   if(phase!=='running')return;
+   if(!ident.ok){stop('Google account identity verification failed.');return;}
+   const user=await ident.json();
+   if(phase!=='running')return;
+   if(typeof user.email!=='string'||user.email.toLowerCase()!==ACCOUNT||user.email_verified!==true){stop('Account is not the verified dedicated STAGING account.');return;}
+   if(document.hidden||Date.now()>=deadline){stop('Page hidden or start window expired.');return;}
+   ids=[nonce(),nonce()];
+   if(ids[0]===ids[1]||ids.includes(ORIGINAL)){stop('Request IDs not distinct.');return;}
+   show('Dispatching two concurrent requests','Both target LFT-941. No automatic retry.');
+   async function send(id,index){
+    const sentAt=performance.now();attempted++;
+    const response=await fetch(API,{method:'POST',headers:{Authorization:'Bearer '+secret,'Content-Type':'application/json'},body:JSON.stringify({function:'lftV82SyntheticAttendance',parameters:[BADGE,id],devMode:false}),cache:'no-store',credentials:'omit',redirect:'error',signal});
+    const payload=await response.json();
+    const elapsed=(performance.now()-sentAt)/1000;
+    if(!response.ok||payload.done!==true||payload.error||!payload.response?.result)throw Error('API');
+    const r=payload.response.result;
+    if(r.environment!=='STAGING'||r.version!==VERSION||r.syntheticOnly!==true||r.sandboxVerified!==true||r.requestId!==id||r.menteeId!==BADGE||r.eventId!==EVENT||r.transactionKey!==EVENT+'|'+BADGE||!Number.isFinite(r.serverMs)||r.serverMs<0||!validUtc(r.recordedAtUTC))throw Error('validation');
+    if(r.outcome==='RECORDED'){
+     if(r.rowsBefore!==1||r.rowsAfter!==2||r.attendanceWrites!==1)throw Error('recorded');
+    }else if(r.outcome==='DUPLICATE'){
+     if(r.rowsBefore!==2||r.rowsAfter!==2||r.attendanceWrites!==0||r.sameRecordedRequest!==false)throw Error('duplicate');
+    }else throw Error('unexpected outcome');
+    return {r,index,elapsed,sentAt};
+   }
+   const pair=await Promise.allSettled([send(ids[0],1),send(ids[1],2)]);
+   if(phase!=='running')return;
+   if(pair.some(x=>x.status!=='fulfilled')){stop('One or both requests returned an unexpected result.');return;}
+   const both=pair.map(x=>x.value),recorded=both.filter(x=>x.r.outcome==='RECORDED'),dupes=both.filter(x=>x.r.outcome==='DUPLICATE');
+   if(recorded.length!==1||dupes.length!==1||recorded[0].r.recordedAtUTC!==dupes[0].r.recordedAtUTC){stop('Expected exactly one recorded and one duplicate with identical stored timestamp.');return;}
+   const winner=recorded[0].r;
+   finish('PASS — concurrent requests produced one record',
+    'Environment: STAGING\nVersion: '+VERSION+'\nAuthenticated STAGING identity: YES\nSandbox verified: YES\nRequests dispatched: 2\nDispatch gap: '+Math.abs(both[0].sentAt-both[1].sentAt).toFixed(1)+' ms\nRECORDED: 1\nDUPLICATE: 1\nAttendance writes reported: 1\nRows before: 1\nRows after: 2\nStored timestamp matched: YES\nWinning request ID: '+winner.requestId+'\nRecorded UTC: '+winner.recordedAtUTC+'\n\n'+both.map(x=>'Request '+x.index+': '+x.r.outcome+' | '+x.elapsed.toFixed(3)+' s | server '+x.r.serverMs+' ms').join('\n')+'\n\nStop and verify both spreadsheet rows.','pass');
+  }catch(_){if(phase==='running')stop('Network or validation failure.');}
+ });
+})();
+</script><script async defer src="https://accounts.google.com/gsi/client" onload="lftInit()" onerror="lftLoadFailed()"></script></body></html>
