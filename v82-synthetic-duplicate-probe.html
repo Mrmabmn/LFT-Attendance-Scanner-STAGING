@@ -1,0 +1,189 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>LFT STAGING | Synthetic attendance duplicate diagnostic</title>
+<style>
+:root{color-scheme:light;font-family:system-ui,sans-serif;color:#171717;background:#f3f1ec}
+*{box-sizing:border-box}body{margin:0}header{background:#171717;color:#e4bc53;border-bottom:5px solid #bb8d0a;padding:16px 20px;font-weight:700;letter-spacing:.04em}main{max-width:650px;margin:auto;padding:18px}section{background:white;border-radius:12px;padding:20px}h1{font-size:1.5rem;margin:0 0 12px}p{line-height:1.55}button{font:inherit;font-weight:700;border:0;border-radius:9px;padding:15px;width:100%;background:#bb8d0a;color:#171717;margin:7px 0}button:disabled{opacity:.5}button:focus-visible{outline:3px solid #2159ad;outline-offset:3px}.warning{background:#fff4d8;border-radius:8px;padding:12px}.details{margin:16px 0;display:grid;grid-template-columns:1fr;gap:8px}.details div{padding:8px;background:#f3f1ec;border-radius:6px}small{color:#555;display:block;line-height:1.5}#status{font-weight:700;margin:18px 0 8px}#result{white-space:pre-wrap;overflow-wrap:anywhere;background:#f3f1ec;padding:14px;border-left:5px solid #888;border-radius:8px;font:14px/1.55 ui-monospace,monospace;min-height:56px}#result.pass{border-color:#17753b}#result.fail{border-color:#ba3232}
+</style>
+</head>
+<body><header>LEADERS FOR TOMORROW · V8.2 STAGING</header>
+<main><section>
+<h1>Synthetic attendance duplicate diagnostic</h1>
+<p>Step 93A.16.66 · three sequential duplicate-prevention checks, all expected to write zero rows.</p>
+<div class="warning"><strong>STAGING account only:</strong> lftstaging@gmail.com. Use a separate browser session containing only this account. Google will request spreadsheet read/write permission; do not grant it from your primary account.</div>
+<div class="details"><div><strong>Test event:</strong> V82-SYNTHETIC-01</div><div><strong>Synthetic IDs:</strong> LFT-902 and LFT-941</div><div><strong>Expected change:</strong> zero new rows; the original LFT-902 row must remain intact</div></div>
+<button id="authorize" disabled>1. Authorize STAGING account</button>
+<button id="run" disabled>2. Run three duplicate checks</button>
+<p id="status" role="status" aria-live="polite">Loading Google authorization…</p>
+<pre id="result" aria-live="polite">No request sent.</pre>
+<small>Keep this page visible during all three checks. Stops on the first unexpected result. No automatic retry. If the result is unclear, do not reload or repeat: check the sandbox log first. The access token is held only in memory and never displayed or saved by this page.</small>
+</section></main>
+<script>
+'use strict';
+(() => {
+  const ORIGIN = 'https://mrmabmn.github.io';
+  const PATH = '/LFT-Attendance-Scanner-STAGING/v82-synthetic-duplicate-probe.html';
+  const CLIENT_ID = '1449530843-mkt8dlsk1cv6ardp73fivuhnspt41er4.apps.googleusercontent.com';
+  const API = 'https://script.googleapis.com/v1/scripts/AKfycbygKMGfCWbWn5WnCkdNc9lEA_yBcZWuv0nZZ6_Sl21yqJcFQY1BQQh65KXgRWgJQumeTQ:run';
+  const INFO = 'https://openidconnect.googleapis.com/v1/userinfo';
+  const ACCOUNT = 'lftstaging@gmail.com';
+  const EMAIL = 'https://www.googleapis.com/auth/userinfo.email';
+  const SHEETS = 'https://www.googleapis.com/auth/spreadsheets';
+  const BADGE = 'LFT-902', EVENT = 'V82-SYNTHETIC-01', VERSION = '93A.16.57';
+  const ORIGINAL = 'd504c4c34bcd67b18d138c1cb6bdfa84';
+  const ORIGINAL_UTC = '2026-12-22T05:32:47.794Z';
+  let completed = 0;
+  const auth = document.getElementById('authorize'), run = document.getElementById('run');
+  const status = document.getElementById('status'), result = document.getElementById('result');
+  let phase = 'loading', client = null, token = null, deadline = 0, expiry = null;
+  let controller = null, timeout = null, submitted = false;
+  function show(title, detail, style='') {
+    status.textContent = title; result.textContent = detail; result.className = style;
+  }
+  function controls() {
+    auth.disabled = phase !== 'idle' || document.hidden;
+    run.disabled = phase !== 'ready' || document.hidden || Date.now() >= deadline;
+  }
+  function finish(title, detail, style='fail') {
+    phase = 'done'; token = null; deadline = 0;
+    clearTimeout(expiry); clearTimeout(timeout);
+    if (controller) controller.abort();
+    controls(); show(title, detail, style);
+  }
+  function uncertain(reason) {
+    finish('STOP — reconcile the sandbox log', reason + '\nCompleted validated checks: '+completed+' / 3\nAttendance write status: UNKNOWN.\nDo not retry or reload. Inspect the synthetic log and report the result.');
+  }
+  function beforeWriteStop(reason) {
+    finish('STOP — no attendance request sent', reason + '\nAttendance requests sent: 0');
+  }
+  const validUtc = v => typeof v === 'string' &&
+    /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(v) &&
+    Number.isFinite(Date.parse(v)) && new Date(v).toISOString() === v;
+
+  window.lftInit = () => {
+    if (phase !== 'loading') return;
+    if (location.origin !== ORIGIN || location.pathname !== PATH) {
+      beforeWriteStop('This diagnostic is restricted to its exact STAGING Pages URL.'); return;
+    }
+    try {
+      client = google.accounts.oauth2.initTokenClient({
+        client_id:CLIENT_ID, scope:EMAIL+' '+SHEETS, include_granted_scopes:false,
+        login_hint:ACCOUNT, prompt:'select_account consent',
+        callback:r => {
+          if (phase !== 'authorizing') return;
+          if (!r || r.error || typeof r.access_token !== 'string' || !r.access_token ||
+              !google.accounts.oauth2.hasGrantedAllScopes(r, EMAIL, SHEETS) ||
+              !Number.isFinite(Number(r.expires_in)) || Number(r.expires_in) <= 120) {
+            beforeWriteStop('Authorization failed, was incomplete, or expires too soon.'); return;
+          }
+          token = r.access_token; deadline = Date.now()+90000; phase = 'ready';
+          expiry = setTimeout(() => {
+            if (phase === 'ready') beforeWriteStop('The 90-second start window expired.');
+          }, 90000);
+          show('Authorization received — return to this page','When visible, select button 2. Account identity will be checked before any attendance request.');
+          controls();
+        },
+        error_callback:() => {
+          if(phase==='authorizing') beforeWriteStop('Google authorization was interrupted or blocked.');
+        }
+      });
+      phase='idle'; controls(); show('Ready for authorization','Attendance requests sent: 0');
+    } catch (_) {beforeWriteStop('Google authorization initialization failed.');}
+  };
+  window.lftLoadFailed = () => {if(phase==='loading') beforeWriteStop('Google authorization library failed to load.');};
+
+  auth.addEventListener('click', () => {
+    if(phase!=='idle'||document.hidden||!client)return;
+    phase='authorizing'; controls();
+    show('Waiting for Google authorization','Select only the dedicated STAGING account.');
+    try{client.requestAccessToken();}catch(_){beforeWriteStop('Unable to open Google authorization.');}
+  });
+  document.addEventListener('visibilitychange', () => {
+    if(document.hidden && phase==='running'){
+      if(submitted) uncertain('Page hidden after submitting the request.');
+      else beforeWriteStop('Page hidden before attendance submission.');
+    } else controls();
+  });
+  window.addEventListener('pagehide',() => {
+    if(phase==='running') {
+      if(submitted) uncertain('Page closed after submitting the request.');
+      else beforeWriteStop('Page closed before attendance submission.');
+    } else if(phase==='ready'||phase==='authorizing') beforeWriteStop('Page closed before attendance submission.');
+  });
+  run.addEventListener('click',async () => {
+    if(phase!=='ready'||document.hidden||!token||Date.now()>=deadline)return;
+    phase='running'; controls(); clearTimeout(expiry);
+    controller=new AbortController();
+    const secret=token; token=null;
+    const signal=controller.signal;
+    timeout=setTimeout(()=>{
+      if(phase==='running') {
+        if(submitted) uncertain('Timed out after submission.');
+        else beforeWriteStop('Account verification timed out.');
+      }
+    },45000);
+    try {
+      show('Verifying STAGING identity','Attendance requests sent: 0');
+      const ident=await fetch(INFO,{method:'GET',headers:{Authorization:'Bearer '+secret},cache:'no-store',credentials:'omit',redirect:'error',signal});
+      if(phase!=='running')return;
+      if(!ident.ok) {beforeWriteStop('Google account identity verification failed.');return;}
+      const user=await ident.json();
+      if(phase!=='running')return;
+      if(typeof user.email!=='string'||user.email.toLowerCase()!==ACCOUNT||user.email_verified!==true){
+        beforeWriteStop('The authorized account is not the verified dedicated STAGING account.');return;
+      }
+      if(document.hidden||Date.now()>=deadline){beforeWriteStop('Page not visible or start window expired.');return;}
+      const newRequest=Array.from(crypto.getRandomValues(new Uint8Array(16)),b=>b.toString(16).padStart(2,'0')).join('');
+      if(newRequest===ORIGINAL){beforeWriteStop('Generated nonce unexpectedly matched the original.');return;}
+      const checks=[
+        {name:'Exact request replay',badge:BADGE,request:ORIGINAL,outcome:'DUPLICATE',same:true},
+        {name:'Same badge, new request ID',badge:BADGE,request:newRequest,outcome:'DUPLICATE',same:false},
+        {name:'Original request ID, different badge',badge:'LFT-941',request:ORIGINAL,outcome:'REQUEST_CONFLICT'}
+      ];
+      const timings=[];
+      for(const check of checks){
+        if(phase!=='running')return;
+        if(document.hidden){uncertain('Page hidden before the next check.');return;}
+        const body={function:'lftV82SyntheticAttendance',parameters:[check.badge,check.request],devMode:false};
+        show('Running check '+(completed+1)+' of 3',check.name+'\nCompleted validated checks: '+completed);
+        const start=performance.now(); submitted=true;
+        const response=await fetch(API,{method:'POST',headers:{Authorization:'Bearer '+secret,'Content-Type':'application/json'},body:JSON.stringify(body),cache:'no-store',credentials:'omit',redirect:'error',signal});
+        if(phase!=='running')return;
+        const payload=await response.json();
+        if(phase!=='running')return;
+        const elapsed=(performance.now()-start)/1000;
+        if(!response.ok||payload.done!==true||payload.error||!payload.response?.result){
+          uncertain('Check '+(completed+1)+' did not return a verified completed response. HTTP '+response.status+'.');return;
+        }
+        const r=payload.response.result;
+        if(r.outcome!==check.outcome||r.environment!=='STAGING'||r.version!==VERSION||
+           r.syntheticOnly!==true||r.sandboxVerified!==true||r.requestId!==check.request||
+           r.menteeId!==check.badge||r.eventId!==EVENT||r.transactionKey!==EVENT+'|'+check.badge||
+           r.rowsBefore!==1||r.rowsAfter!==1||r.attendanceWrites!==0||
+           !Number.isFinite(r.serverMs)||r.serverMs<0||
+           (check.outcome==='DUPLICATE'&&(!validUtc(r.recordedAtUTC)||r.recordedAtUTC!==ORIGINAL_UTC||r.sameRecordedRequest!==check.same))){
+          uncertain('Unexpected response on check '+(completed+1)+'. Stop and reconcile the attendance log.');return;
+        }
+        completed++;
+        timings.push(check.name+': PASS — '+r.outcome+' | '+elapsed.toFixed(3)+' s | server '+r.serverMs+' ms');
+      }
+      finish('PASS — all three duplicate checks verified',
+        'Environment: STAGING\nVersion: '+VERSION+'\nAuthenticated STAGING identity: YES\nSandbox verified: YES'+
+        '\nCompleted: 3 / 3\nAttendance writes reported: 0\nRows before: 1\nRows after: 1'+
+        '\nOriginal recorded UTC matched: YES\n\n'+timings.join('\n\n')+
+        '\n\nStop here. Verify the original spreadsheet row.', 'pass');
+    } catch (_) {
+      if(phase==='running') {
+        if(submitted) uncertain('Network, API, or response validation failure.');
+        else beforeWriteStop('Account verification or initialization failed.');
+      }
+    }
+  });
+})();
+</script>
+<script src="https://accounts.google.com/gsi/client" async defer onload="lftInit()" onerror="lftLoadFailed()"></script>
+</body></html>
