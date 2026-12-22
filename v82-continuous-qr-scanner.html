@@ -1,0 +1,181 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' https://accounts.google.com/gsi/client; style-src 'unsafe-inline' https://accounts.google.com/gsi/style; frame-src https://accounts.google.com; connect-src https://accounts.google.com https://openidconnect.googleapis.com https://script.googleapis.com; img-src data: blob:; media-src blob:; object-src 'none'; base-uri 'none'; form-action 'none'">
+<title>LFT V8.2 STAGING | Continuous QR diagnostic</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f3f2ee;color:#171717;font:16px/1.45 system-ui,sans-serif}header{background:#161616;color:#f4ce67;padding:20px;border-bottom:5px solid #b78b0c}header strong{font-size:20px;display:block}header small{color:white}main{max-width:640px;margin:auto;padding:14px}section{background:#fff;padding:17px;border-radius:12px;margin-bottom:14px}h1{font-size:22px;margin:0 0 8px}p{margin:8px 0}button{width:100%;padding:14px;margin:6px 0;border:none;border-radius:8px;background:#b78b0c;color:#111;font:700 16px system-ui}button:disabled{opacity:.45}button.secondary{background:#e8e8e8}#camera{position:relative;background:#232323;border-radius:10px;overflow:hidden;aspect-ratio:4/3}video{width:100%;height:100%;object-fit:contain;display:block}#camera[hidden]{display:none}#status{font-weight:700;overflow-wrap:anywhere}#result{white-space:pre-wrap;overflow-wrap:anywhere;font:14px/1.5 ui-monospace,monospace;background:#f1f0ec;border-left:5px solid #777;padding:12px;border-radius:8px}#result.pass{border-color:#18733e}#result.fail{border-color:#b72227}.small{font-size:14px;color:#555}
+</style>
+</head>
+<body><header><strong>LEADERS FOR TOMORROW</strong><small>V8.2 STAGING · STEP 93A.16.75</small></header>
+<main><section>
+<h1>Continuous QR scanner diagnostic</h1>
+<p>Use only the two synthetic STAGING badges. This writes exclusively to Synthetic Scanner Log, event V82-SCANNER-01. Start with that log empty except for its headers.</p>
+<p>Authorize <strong>lftstaging@gmail.com</strong> only, in an isolated browser session. Google may open a consent window. Never authorize your primary account.</p>
+<button id="authorize" disabled>1. Authorize STAGING account</button>
+<button id="start" disabled>2. Verify identity and start camera</button>
+<button id="stop" class="secondary" disabled>Stop diagnostic</button>
+<p id="status" role="status" aria-live="polite">Checking browser support…</p>
+<div id="camera" hidden><video id="video" muted playsinline autoplay></video></div>
+<p id="next" aria-live="polite">Expected sequence: LFT-902, LFT-902, LFT-941, LFT-941.</p>
+<p class="small">After each verified result, remove the badge completely until instructed to present the next one. Camera stays on. Keep this page visible. No automatic retries.</p>
+</section><section><h1>Diagnostic results</h1><div id="result" aria-live="polite">No attendance request sent.</div><p class="small">Tokens are held in memory only, never displayed or saved by this page. If interrupted, reconcile the sandbox sheet before repeating. Do not use real badges.</p></section></main>
+<script src="https://accounts.google.com/gsi/client" async defer></script>
+<script>
+'use strict';
+const CLIENT='1449530843-mkt8dlsk1cv6ardp73fivuhnspt41er4.apps.googleusercontent.com';
+const ENDPOINT='https://script.googleapis.com/v1/scripts/AKfycbyOYhy_E5wCQPoGf4QsSYVvnLmPtpGFU3vWsfE08v_pe5mBmBfdjU4Fax5nXYorpfY1FQ:run';
+const ACCOUNT='lftstaging@gmail.com', EVENT='V82-SCANNER-01', VERSION='93A.16.73';
+const SCOPES=['https://www.googleapis.com/auth/userinfo.email','https://www.googleapis.com/auth/spreadsheets'];
+const PREFIX='https://example.invalid/lft-runtime-90f9/exec?id=';
+const STEPS=[['LFT-902','RECORDED',0,1],['LFT-902','DUPLICATE',1,1],['LFT-941','RECORDED',1,2],['LFT-941','DUPLICATE',2,2]];
+const $=id=>document.getElementById(id), video=$('video');
+let phase='loading', token=null, expires=0, expiryTimer=null, stream=null, detector=null, loopTimer=null, controller=null, inflight=false, armed=false, clearSince=null, index=0, attempts=0, writes=0, rejects=0, history=[], records=new Map(), requestIds=new Set(), started=0;
+function status(s){$('status').textContent=s;}
+function controls(){
+ $('authorize').disabled=phase!=='ready';
+ $('start').disabled=phase!=='authorized'||document.hidden;
+ $('stop').disabled=!['authorizing','authorized','starting','scanning'].includes(phase);
+}
+function validPage(){return location.origin==='https://mrmabmn.github.io'&&location.pathname==='/LFT-Attendance-Scanner-STAGING/v82-continuous-qr-scanner.html'&&location.search===''&&location.hash===''&&window.top===window.self&&isSecureContext;}
+function active(){return phase==='scanning'&&!document.hidden&&token&&Date.now()<expires;}
+function cleanup(){
+ token=null;expires=0;clearTimeout(expiryTimer);clearTimeout(loopTimer);
+ controller?.abort();controller=null;
+ if(stream){for(const track of stream.getTracks())track.stop();stream=null;}
+ video.srcObject=null;$('camera').hidden=true;
+}
+function report(extra,kind=''){
+ const lines=['Environment: STAGING','API version: '+VERSION,'Completed: '+index+' / 4','Requests attempted: '+attempts,'Unique request IDs: '+requestIds.size,'Verified attendance writes: '+writes,'Locally rejected presentations: '+rejects,'Expected final scanner rows: 2'];
+ if(started)lines.push('Elapsed: '+((performance.now()-started)/1000).toFixed(3)+' s');
+ lines.push('',...history,'',extra);
+ $('result').className=kind;$('result').textContent=lines.join('\n');
+}
+function halt(message,uncertain=inflight){
+ if(phase==='halted'||phase==='passed')return;
+ phase='halted';cleanup();controls();status('STOPPED — '+message);
+ report(message+(uncertain?'\nA request may have committed. Verify the scanner log before any further request.':'\nNo automatic retry. Inspect the log before restarting.'),'fail');
+}
+function complete(){
+ phase='passed';cleanup();controls();status('PASS — four verified responses from one continuous camera session');
+ $('next').textContent='Stop and verify both scanner rows and the unchanged baseline log.';
+ report('Expected: two RECORDED, two DUPLICATE, two writes.\nStop and verify both worksheets.','pass');
+}
+function localBadge(raw){return typeof raw==='string'&&[PREFIX+'LFT-902',PREFIX+'LFT-941'].includes(raw)?raw.slice(PREFIX.length):null;}
+function nonce(){return Array.from(crypto.getRandomValues(new Uint8Array(16)),b=>b.toString(16).padStart(2,'0')).join('');}
+function utc(v){return typeof v==='string'&&/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(v)&&Number.isFinite(Date.parse(v))&&new Date(v).toISOString()===v;}
+function verify(r,step,id,prior){
+ const [badge,outcome,before,after]=step;
+ return !!r&&r.environment==='STAGING'&&r.version===VERSION&&r.syntheticOnly===true&&r.baselineVerified===true&&r.sandboxVerified===true&&r.requestId===id&&r.menteeId===badge&&r.eventId===EVENT&&r.transactionKey===EVENT+'|'+badge&&r.outcome===outcome&&r.rowsBefore===before&&r.rowsAfter===after&&r.attendanceWrites===(outcome==='RECORDED'?1:0)&&utc(r.recordedAtUTC)&&Number.isFinite(r.serverMs)&&r.serverMs>=0&&(outcome==='RECORDED'?!prior:!!prior&&r.recordedAtUTC===prior.timestamp&&r.sameRecordedRequest===false&&id!==prior.id);
+}
+async function googleFetch(url,options={},timeout=45000){
+ const c=new AbortController();controller=c;const timer=setTimeout(()=>c.abort(),timeout);
+ try{
+  const response=await fetch(url,{...options,headers:{...options.headers,Authorization:'Bearer '+token},cache:'no-store',credentials:'omit',redirect:'error',signal:c.signal});
+  if(!response.ok)throw Error('Google request failed');
+  return await response.json();
+ }finally{clearTimeout(timer);if(controller===c)controller=null;}
+}
+async function submit(badge){
+ if(!active()||inflight||!armed)return;
+ armed=false;clearSince=null;
+ const step=STEPS[index];
+ if(badge!==step[0]){rejects++;status('Unexpected badge for this test. No request sent. Remove it.');report('Awaiting '+step[0]);return;}
+ const id=nonce();
+ if(requestIds.has(id)){halt('Request identifier collision. No request sent.');return;}
+ requestIds.add(id);attempts++;inflight=true;const t=performance.now();
+ status('Checking '+badge+' with the authenticated STAGING API…');
+ try{
+  const p=await googleFetch(ENDPOINT,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({function:'lftV82ScannerAttendance',parameters:[badge,id],devMode:false})});
+  if(!active())return;
+  const r=p?.response?.result;
+  if(p?.done!==true||p.error||!verify(r,step,id,records.get(badge))){halt('Unexpected or unverified API response.');return;}
+  if(r.outcome==='RECORDED'){records.set(badge,{id,timestamp:r.recordedAtUTC});writes++;}
+  history.push('Test '+(index+1)+': '+badge+' — '+r.outcome+' | '+((performance.now()-t)/1000).toFixed(3)+' s | server '+r.serverMs+' ms','Request ID: '+id,'Recorded UTC: '+r.recordedAtUTC,'Rows: '+r.rowsBefore+' → '+r.rowsAfter,'');
+  index++;inflight=false;
+  if(index===STEPS.length){complete();return;}
+  $('next').textContent='Next: '+STEPS[index][0]+' → '+STEPS[index][1];
+  status(r.outcome+' verified. Remove the badge completely.');report('Remove badge to rearm.');
+ }catch(_){halt('API response unavailable or interrupted.');}
+ finally{inflight=false;}
+}
+async function tick(){
+ if(!active())return;
+ try{
+  if(video.readyState>=2&&!inflight){
+   const codes=await detector.detect(video);
+   if(!active())return;
+   if(!codes.length){
+    if(clearSince===null)clearSince=performance.now();
+    if(!armed&&performance.now()-clearSince>=700){armed=true;status('Camera ready — present '+STEPS[index][0]+'.');}
+   }else{
+    clearSince=null;
+    if(armed){
+     const badge=codes.length===1?localBadge(codes[0].rawValue):null;
+     if(!badge){armed=false;rejects++;status('Only one approved synthetic QR allowed. No request sent. Remove the code.');report('Locally rejected; no API request.');}
+     else await submit(badge);
+    }
+   }
+  }
+ }catch(_){halt('QR detector failed.');}
+ if(active())loopTimer=setTimeout(tick,120);
+}
+async function start(){
+ if(phase!=='authorized'||document.hidden||Date.now()>=expires)return;
+ phase='starting';controls();status('Verifying authorized STAGING identity…');
+ try{
+  const identity=await googleFetch('https://openidconnect.googleapis.com/v1/userinfo',{},15000);
+  if(phase!=='starting')return;
+  if(identity.email?.toLowerCase()!==ACCOUNT||identity.email_verified!==true){halt('Wrong account or unverified email. No camera or write.');return;}
+  if(document.hidden||Date.now()>=expires){halt('Page hidden or authorization expired before camera start.');return;}
+  detector=new BarcodeDetector({formats:['qr_code']});
+  const acquired=await navigator.mediaDevices.getUserMedia({audio:false,video:{facingMode:{ideal:'environment'},width:{ideal:1280},height:{ideal:720}}});
+  if(phase!=='starting'||document.hidden||Date.now()>=expires){acquired.getTracks().forEach(t=>t.stop());if(phase==='starting')halt('Camera start interrupted.');return;}
+  stream=acquired;
+  for(const track of stream.getVideoTracks())track.addEventListener('ended',()=>halt('Camera stream ended.'));
+  video.srcObject=stream;$('camera').hidden=false;await video.play();
+  if(phase!=='starting')return;
+  if(document.hidden||Date.now()>=expires){halt('Camera start interrupted.');return;}
+  phase='scanning';started=performance.now();armed=false;clearSince=null;controls();
+  status('Camera active. Keep badges out of frame until ready.');
+  $('next').textContent='Next: LFT-902 → RECORDED';report('Authenticated STAGING identity verified. Waiting for clear frame.');void tick();
+ }catch(_){halt('Identity verification or camera initialization failed.');}
+}
+function authorize(){
+ if(phase!=='ready'||document.hidden)return;
+ phase='authorizing';controls();status('Complete Google authorization, then return to this page.');
+ try{
+  const client=google.accounts.oauth2.initTokenClient({client_id:CLIENT,scope:SCOPES.join(' '),include_granted_scopes:false,login_hint:ACCOUNT,callback:r=>{
+   if(phase!=='authorizing')return;
+   const ttl=Number(r?.expires_in);
+   if(r?.error||typeof r?.access_token!=='string'||!google.accounts.oauth2.hasGrantedAllScopes(r,...SCOPES)||!Number.isFinite(ttl)||ttl<=60){halt('Authorization did not grant the required scopes.');return;}
+   token=r.access_token;expires=Date.now()+(ttl-30)*1000;
+   expiryTimer=setTimeout(()=>halt('Authorization expired.'),Math.min((ttl-30)*1000,2147483647));
+   phase='authorized';controls();status('Authorization received. Return to the page and tap Start to verify the account.');
+  },error_callback:()=>halt('Google authorization was interrupted.')});
+  client.requestAccessToken({prompt:'select_account consent'});
+ }catch(_){halt('Google authorization could not start.');}
+}
+$('authorize').onclick=authorize;$('start').onclick=start;$('stop').onclick=()=>halt('Stopped by operator.');
+document.addEventListener('visibilitychange',()=>{
+ if(document.hidden&&['starting','scanning'].includes(phase))halt('Page became hidden.');
+ else controls();
+});
+window.addEventListener('pagehide',()=>{if(!['passed','halted'].includes(phase))halt('Page closed.');});
+async function init(){
+ if(!validPage()){halt('Open the exact HTTPS STAGING GitHub Pages URL.');return;}
+ if(!('BarcodeDetector' in window)||!navigator.mediaDevices?.getUserMedia){halt('Native QR detection or camera is unavailable. Use a supported Android Chrome browser.');return;}
+ try{
+  const modes=await BarcodeDetector.getSupportedFormats();
+  if(!modes.includes('qr_code')){halt('This browser does not support native QR decoding.');return;}
+  for(let i=0;i<100&&!window.google?.accounts?.oauth2;i++)await new Promise(r=>setTimeout(r,150));
+  if(!window.google?.accounts?.oauth2){halt('Google authorization library did not load.');return;}
+  if(phase!=='loading')return;
+  phase='ready';controls();status('Browser QR support verified. Authorize the STAGING account.');
+ }catch(_){halt('Browser support could not be verified.');}
+}
+void init();
+</script></body></html>
